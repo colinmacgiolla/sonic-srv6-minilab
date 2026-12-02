@@ -1,0 +1,16 @@
+{
+  "SRV6_MY_LOCATORS": {
+    "loc1": {
+      "prefix": "2001:db8:100:01::"
+    }
+  },
+  "SRV6_MY_SIDS": {
+    "loc1|2001:db8:100:01::1": {
+      "action": "uN"
+    },
+    "loc1|2001:db8:100:01::2": {
+      "action": "uDT6",
+      "decap_vrf": "default"
+    }
+  }
+}

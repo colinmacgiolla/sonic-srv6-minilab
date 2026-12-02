@@ -1,0 +1,7 @@
+# FRR daemons enabled for srv6-mesh edge nodes (bind-mounted to /etc/frr/daemons)
+zebra=yes
+bgpd=yes
+isisd=yes
+staticd=yes
+mgmtd=yes
+vtysh_enable=yes

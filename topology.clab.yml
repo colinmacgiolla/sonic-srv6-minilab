@@ -1,0 +1,121 @@
+# =============================================================================
+# srv6-mesh — SRv6 full-mesh lab: 5x SONiC (sonic-vs) + 3x FRR (linux) edges
+# SHARED AUTHORITATIVE DESIGN — node names, links and addresses are fixed.
+#
+# Deploy:   cd /home/colin/SONiC/srv6-lab && sudo clab deploy -t topology.clab.yml
+# Destroy:  sudo clab destroy -t topology.clab.yml
+#
+# Mgmt: containerlab default management network is kept (IPv4 172.20.20.0/24
+# on eth0 of every node). Container names: clab-srv6-mesh-<node>.
+#
+# Inside sonic-vs, clab ethN maps to Ethernet((N-1)*4):
+#   eth1=Ethernet0, eth2=Ethernet4, eth3=Ethernet8, eth4=Ethernet12,
+#   eth5=Ethernet16, eth6=Ethernet20
+#
+# Address plan (2001:db8::/32 doc space):
+#   loopbacks : sN=2001:db8:lb::N/128 + 10.255.0.N/32; edgeE=2001:db8:lb:1E::1/128 + 10.255.0.1E/32
+#   locators  : 2001:db8:100:NN::/64 (NN=01..05, 11..13); End(uN) SID 2001:db8:100:NN::1/128
+#   mesh p2p  : 2001:db8:10:XY::/64 for sX-sY (X<Y), sX side ::1, sY side ::2
+#   edge p2p  : 2001:db8:20:SE::/64, SONiC side ::1, edge side ::2 (SE=11,21,32,42,53,13)
+#   edge LANs : 2001:db8:lan:E::/64 on edgeE (::1), advertised into BGP
+#
+# Mesh endpoint note: the design lists every mesh link as "sX:ethK-sY:eth1";
+# a single ethN can carry only one link, so the right-hand "eth1" is resolved
+# to the next free eth on that node (s3:eth4, s4:eth3, s5:eth2, s4:eth4,
+# s5:eth3, s5:eth4). All 10 mesh pairs and all left-side eth labels of the
+# design are preserved exactly; the 6 edge links are exactly as designed.
+# =============================================================================
+
+name: srv6-mesh
+
+topology:
+  nodes:
+    # ---------- SONiC underlay/PE nodes (SRv6 uSID) ----------
+    # configs/sN is mounted at /configs and applied post-boot (see README):
+    #   config_db.json -> sonic-cfggen --write-to-db (interfaces, Lo0, BGP)
+    #   srv6.json      -> SRV6_MY_LOCATORS/SRV6_MY_SIDS when the build has SRv6 YANG
+    #   frr.conf       -> bundled FRR via vtysh -f (IS-IS SRv6 underlay)
+    s1:
+      kind: sonic-vs
+      image: docker-sonic-vs:latest
+      binds:
+        - configs/s1:/configs:ro
+    s2:
+      kind: sonic-vs
+      image: docker-sonic-vs:latest
+      binds:
+        - configs/s2:/configs:ro
+    s3:
+      kind: sonic-vs
+      image: docker-sonic-vs:latest
+      binds:
+        - configs/s3:/configs:ro
+    s4:
+      kind: sonic-vs
+      image: docker-sonic-vs:latest
+      binds:
+        - configs/s4:/configs:ro
+    s5:
+      kind: sonic-vs
+      image: docker-sonic-vs:latest
+      binds:
+        - configs/s5:/configs:ro
+
+    # ---------- FRR edge nodes (IS-IS SRv6 + iBGP; iproute2 seg6 tests) ----------
+    # frr.conf/daemons are bind-mounted into /etc/frr, so FRR boots configured.
+    # cap-add is belt-and-braces (clab runs nodes privileged by default, so
+    # zebra and `ip -6 route ... encap seg6` have NET_ADMIN).
+    edge1:
+      kind: linux
+      image: frrouting/frr:latest
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      binds:
+        - configs/edge1/frr.conf:/etc/frr/frr.conf:ro
+        - configs/edge1/daemons:/etc/frr/daemons:ro
+        - configs/edge1:/configs:ro
+      exec:
+        - ip link add sr0 type dummy || true   # FRR installs SRv6 SIDs on sr0
+        - ip link set sr0 up
+    edge2:
+      kind: linux
+      image: frrouting/frr:latest
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      binds:
+        - configs/edge2/frr.conf:/etc/frr/frr.conf:ro
+        - configs/edge2/daemons:/etc/frr/daemons:ro
+        - configs/edge2:/configs:ro
+      exec:
+        - ip link add sr0 type dummy || true
+        - ip link set sr0 up
+    edge3:
+      kind: linux
+      image: frrouting/frr:latest
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      binds:
+        - configs/edge3/frr.conf:/etc/frr/frr.conf:ro
+        - configs/edge3/daemons:/etc/frr/daemons:ro
+        - configs/edge3:/configs:ro
+      exec:
+        - ip link add sr0 type dummy || true
+        - ip link set sr0 up
+
+  links:
+    # ---------- full mesh among s1..s5 (10 links) ----------
+    - endpoints: ["s1:eth1", "s2:eth1"]   # 2001:db8:10:12::/64 (s1 ::1, s2 ::2)
+    - endpoints: ["s1:eth2", "s3:eth1"]   # 2001:db8:10:13::/64
+    - endpoints: ["s1:eth3", "s4:eth1"]   # 2001:db8:10:14::/64
+    - endpoints: ["s1:eth4", "s5:eth1"]   # 2001:db8:10:15::/64
+    - endpoints: ["s2:eth2", "s3:eth4"]   # 2001:db8:10:23::/64
+    - endpoints: ["s2:eth3", "s4:eth3"]   # 2001:db8:10:24::/64
+    - endpoints: ["s2:eth4", "s5:eth2"]   # 2001:db8:10:25::/64
+    - endpoints: ["s3:eth2", "s4:eth4"]   # 2001:db8:10:34::/64
+    - endpoints: ["s3:eth3", "s5:eth3"]   # 2001:db8:10:35::/64
+    - endpoints: ["s4:eth2", "s5:eth4"]   # 2001:db8:10:45::/64
+
+    # ---------- edge dual-homing (6 links) ----------
+    - endpoints: ["edge1:eth1", "s1:eth5"]  # 2001:db8:20:11::/64 (s1 ::1, edge1 ::2)
+    - endpoints: ["edge1:eth2", "s2:eth5"]  # 2001:db8:20:21::/64 (s2 ::1, edge1 ::2)
+    - endpoints: ["edge2:eth1", "s3:eth5"]  # 2001:db8:20:32::/64 (s3 ::1, edge2 ::2)
+    - endpoints: ["edge2:eth2", "s4:eth5"]  # 2001:db8:20:42::/64 (s4 ::1, edge2 ::2)
+    - endpoints: ["edge3:eth1", "s5:eth5"]  # 2001:db8:20:53::/64 (s5 ::1, edge3 ::2)
+    - endpoints: ["edge3:eth2", "s1:eth6"]  # 2001:db8:20:13::/64 (s1 ::1, edge3 ::2)

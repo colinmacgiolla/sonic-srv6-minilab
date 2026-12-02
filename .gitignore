@@ -1,0 +1,5 @@
+clab-srv6-mesh/
+*.log
+/tmp/
+__pycache__/
+*.pyc

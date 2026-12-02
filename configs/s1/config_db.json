@@ -1,0 +1,70 @@
+{
+  "DEVICE_METADATA": {
+    "localhost": {
+      "hostname": "s1",
+      "bgp_asn": "65000"
+    }
+  },
+  "LOOPBACK_INTERFACE": {
+    "Loopback0|10.255.0.1/32": {},
+    "Loopback0|2001:db8:1b::1/128": {}
+  },
+  "PORT": {
+    "Ethernet0": {
+      "admin_status": "up"
+    },
+    "Ethernet4": {
+      "admin_status": "up"
+    },
+    "Ethernet8": {
+      "admin_status": "up"
+    },
+    "Ethernet12": {
+      "admin_status": "up"
+    },
+    "Ethernet16": {
+      "admin_status": "up"
+    },
+    "Ethernet20": {
+      "admin_status": "up"
+    }
+  },
+  "INTERFACE": {
+    "Ethernet0|2001:db8:10:12::1/64": {},
+    "Ethernet4|2001:db8:10:13::1/64": {},
+    "Ethernet8|2001:db8:10:14::1/64": {},
+    "Ethernet12|2001:db8:10:15::1/64": {},
+    "Ethernet16|2001:db8:20:11::1/64": {},
+    "Ethernet20|2001:db8:20:13::1/64": {}
+  },
+  "BGP_NEIGHBOR": {
+    "2001:db8:1b::2/128": {
+      "asn": "65000",
+      "name": "s2"
+    },
+    "2001:db8:1b::3/128": {
+      "asn": "65000",
+      "name": "s3"
+    },
+    "2001:db8:1b::4/128": {
+      "asn": "65000",
+      "name": "s4"
+    },
+    "2001:db8:1b::5/128": {
+      "asn": "65000",
+      "name": "s5"
+    },
+    "2001:db8:1b:11::1/128": {
+      "asn": "65000",
+      "name": "edge1"
+    },
+    "2001:db8:1b:12::1/128": {
+      "asn": "65000",
+      "name": "edge2"
+    },
+    "2001:db8:1b:13::1/128": {
+      "asn": "65000",
+      "name": "edge3"
+    }
+  }
+}

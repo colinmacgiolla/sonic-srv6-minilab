@@ -96,9 +96,14 @@ scripts reproduces the verified state:
   it switches the submode and breaks the lines that follow.
 - **sonic-vs does not auto-start its bundled FRR daemons**: the script starts
   `zebra`/`bgpd`/`isisd` via `docker exec -d <c> /usr/lib/frr/<d> -d` when missing.
-- **FRR 10.7 removed the router-level `passive-interface`** in isisd (and the
-  per-interface `isis passive` fails YANG validation on SONiC); loopbacks are
-  injected with `redistribute ipv6 connected level-2 metric 10` instead.
+- **FRR 10.7 removed the router-level `passive-interface`** in isisd, and a
+  bare per-interface `isis passive` fails YANG validation: the per-interface
+  `isis` container only exists once the interface is bound to IS-IS, and its
+  `area-tag` is mandatory. Correct ordering: `ip router isis <tag>` /
+  `ipv6 router isis <tag>` on the interface first, then `isis passive`
+  (verified on FRR 10.7.1: the passive circuit advertises the loopback /128
+  into the LSP — no `redistribute ipv6 connected` needed). The bootstrap
+  scripts and `configs/*/frr.conf` use this passive per-interface form.
 - **MTU**: sonic-vs ports are 9100 while clab veths default to 9500 — the
   mismatch kept IS-IS stuck in `Initializing`. The edge script sets
   `ip link set eth1/eth2 mtu 9100`.
@@ -106,6 +111,17 @@ scripts reproduces the verified state:
   `vtysh ipv6 address …` does not stick; the script uses `ip -6 addr add`.
 - **Edge tool install via `apk`** (with an `apt-get` fallback; the script
   tolerates "already installed" so re-runs don't abort).
+- **Batched-vtysh pitfalls on FRR 10.7** (fixed in the bootstrap scripts): use
+  the inline SID form `sid 2001:db8:100:N::1/128 locator sN-loc behavior uN`
+  (the multi-line `static-sids` submode chain fails with `% Command
+  incomplete`); do NOT put `address-family ipv6` under `router isis`
+  (unknown command in 10.7); and keep the `router isis` block and the
+  `interface …` stanzas in **separate** vtysh calls — after `locator <name>`
+  the submode leaks and swallows following `interface` lines.
+- **Edge loopback is `lo`, not `Loopback0`**: on the linux edge nodes the
+  passive IS-IS circuit must be configured on `interface lo`
+  (`ipv6 router isis 1` then `isis passive`); only the SONiC nodes have a
+  `Loopback0` interface.
 
 ## 3. Inspect / connect
 
@@ -265,9 +281,13 @@ each issue was fixed:
    isisd only references the locator (`segment-routing srv6` + `locator NAME`).
 5. **vtysh submode pitfall**: `interface sr0` under the srv6 mode switches the
    submode and breaks the lines that follow — avoid it in batched configs.
-6. **isisd 10.7 removed router-level `passive-interface`**, and per-interface
-   `isis passive` fails YANG validation on SONiC. **Fix:**
-   `redistribute ipv6 connected level-2 metric 10`.
+6. **isisd 10.7 removed router-level `passive-interface`**, and a bare
+   per-interface `isis passive` fails YANG validation on SONiC (the
+   per-interface `isis` container has a mandatory `area-tag` and only exists
+   once the interface is IS-IS-enabled). **Fix:** bind the interface first —
+   `ipv6 router isis 1` then `isis passive` under `interface Loopback0` (as
+   in `configs/*/frr.conf` and the bootstrap scripts; verified to advertise
+   the loopback /128 into IS-IS without any `redistribute connected`).
 7. **MTU mismatch**: sonic-vs ports are 9100, clab veths 9500 — IS-IS stayed
    stuck in `Initializing`. **Fix:** `ip link set eth1/eth2 mtu 9100` on edges.
 8. **sonic-vs does not auto-start its bundled FRR daemons**. **Fix:** start

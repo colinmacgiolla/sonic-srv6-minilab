@@ -95,7 +95,12 @@ LAN prefixes are what matter — they are originated into BGP).
 - **Underlay** — IS-IS level-2 (`is-type level-2`), IPv6-only, SRv6 enabled.
   Each node advertises its loopback (passive) and its SRv6 locator with the static
   End(uN) SID (`2001:db8:100:NN::1`, behavior `end`). P2P links use
-  `isis network point-to-point`.
+  `isis network point-to-point`. On FRR 10.7 the loopback is made passive
+  per-interface: bind it first (`ip router isis 1` / `ipv6 router isis 1`),
+  then `isis passive` — a bare `isis passive` fails YANG validation because the
+  per-interface `isis` container's `area-tag` is mandatory and the container only
+  exists once the interface is IS-IS-enabled (router-level `passive-interface`
+  was removed in FRR 10.7).
 - **Overlay** — iBGP AS 65000, `address-family ipv6 unicast`, full mesh among all 8
   nodes over Loopback0 IPv6 (`neighbor <lb6> remote-as 65000`,
   `update-source Loopback0`, `activate`, `next-hop-self`, `encapsulation srv6` —

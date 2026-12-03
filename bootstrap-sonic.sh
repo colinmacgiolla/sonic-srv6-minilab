@@ -13,10 +13,14 @@
 #   - FRR 10.7 SRv6 in ZEBRA (segment-routing > srv6 > locators / static-sids):
 #     locator 2001:db8:100:N::/64, static End(uN) SID 2001:db8:100:N::1/128
 #   - IS-IS level-2 IPv6-only; isisd references the locator only
-#     (`locator sN-loc`); loopback reachability via
-#     `redistribute ipv6 connected level-2 metric 10` (FRR 10.7 removed the
-#     router-level `passive-interface`, and per-interface `isis passive`
-#     fails YANG validation on SONiC — redistribute is the working method)
+#     (`locator sN-loc`); the loopback is advertised via a passive
+#     per-interface circuit: `interface Loopback0` → `ipv6 router isis 1` →
+#     `isis passive` (FRR 10.7 removed the router-level `passive-interface`;
+#     a bare `isis passive` fails YANG validation — mandatory area-tag in the
+#     per-interface isis container, which only exists once the interface is
+#     bound via `ip/ipv6 router isis <tag>`; verified on FRR 10.7.1 that the
+#     passive circuit advertises the loopback /128 into the LSP — no
+#     `redistribute ipv6 connected` needed)
 #   - iBGP AS 65000, AFI/SAFI ipv6-unicast, full mesh over loopbacks
 #   - best-effort SONiC-native SRv6 programming (`config srv6 ...`) when the
 #     image ships it — otherwise T3 of TEST-PLAN.md documents the fallback.
@@ -65,9 +69,12 @@ for N in 1 2 3 4 5; do
 
   # ---- SRv6 locator + static End(uN) SID in ZEBRA (FRR 10.7 syntax) ---------
   # NOTE: in FRR 10.x the SRv6 locators/static-sids live under zebra's
-  # `segment-routing srv6` mode, NOT under `router isis`. Also avoid any
-  # `interface sr0` line here: entering srv6 submode switches the vtysh
-  # submode and breaks the lines that follow.
+  # `segment-routing srv6` mode, NOT under `router isis`. Use the INLINE sid
+  # form: with batched vtysh -c commands the multi-line
+  # `sid X/128` -> `locator` -> `behavior` submode chain fails with
+  # "% Command incomplete: sid ..." (each -c must stay in the mode it finds).
+  # Also avoid any `interface sr0` line here: entering srv6 submode switches
+  # the vtysh submode and breaks the lines that follow.
   docker exec $C vtysh \
     -c 'configure terminal' \
     -c 'segment-routing' \
@@ -76,12 +83,14 @@ for N in 1 2 3 4 5; do
     -c "locator $NODE-loc" \
     -c "prefix 2001:db8:100:$N::/64" \
     -c 'static-sids' \
-    -c "sid 2001:db8:100:$N::1/128" \
-    -c "locator $NODE-loc" \
-    -c 'behavior uN' \
+    -c "sid 2001:db8:100:$N::1/128 locator $NODE-loc behavior uN" \
     || echo "$NODE: WARNING - zebra SRv6 locator/SID config failed"
 
-  # ---- IS-IS level-2, IPv6-only; locator reference + connected redist ------
+  # ---- IS-IS level-2, IPv6-only; locator reference ------------------------
+  # NOTE: no `address-family ipv6` under `router isis` in FRR 10.7 (unknown
+  # command — isisd is IPv6-native). Keep the router-isis block and the
+  # interface bindings in SEPARATE vtysh calls: after `locator <name>` the
+  # vtysh submode leaks into the following lines and swallows them.
   ISIS_CMDS=(-c 'configure terminal'
     -c 'router isis 1'
     -c "net 49.0000.0000.0000.000$N.00"
@@ -89,15 +98,20 @@ for N in 1 2 3 4 5; do
     -c 'metric-style wide'
     -c 'log-adjacency-changes'
     -c 'segment-routing srv6'
-    -c "locator $NODE-loc"
-    -c 'redistribute ipv6 connected level-2 metric 10'
-    -c 'address-family ipv6'
-    -c 'metric-style wide')
-  for IFACE in $(echo ${P2P[$NODE]} | tr ' ' '\n' | grep '^Ethernet'); do
-    ISIS_CMDS+=(-c "interface $IFACE" -c 'ipv6 router isis 1' -c 'isis circuit-type level-2')
-  done
+    -c "locator $NODE-loc")
   docker exec $C vtysh "${ISIS_CMDS[@]}" \
-    || echo "$NODE: WARNING - IS-IS config failed"
+    || echo "$NODE: WARNING - IS-IS router config failed"
+
+  # ---- IS-IS interface bindings (separate vtysh call) ----------------------
+  # Order matters: `isis passive` is only valid AFTER `ipv6 router isis 1`
+  # bound the interface to the IS-IS instance (YANG mandatory area-tag).
+  IF_CMDS=(-c 'configure terminal')
+  IF_CMDS+=(-c 'interface Loopback0' -c 'ipv6 router isis 1' -c 'isis passive')
+  for IFACE in $(echo ${P2P[$NODE]} | tr ' ' '\n' | grep '^Ethernet'); do
+    IF_CMDS+=(-c "interface $IFACE" -c 'ipv6 router isis 1' -c 'isis circuit-type level-2')
+  done
+  docker exec $C vtysh "${IF_CMDS[@]}" \
+    || echo "$NODE: WARNING - IS-IS interface config failed"
 
   # ---- iBGP AS 65000 over loopbacks, full mesh ------------------------------
   BGP_CMDS=(-c 'configure terminal'

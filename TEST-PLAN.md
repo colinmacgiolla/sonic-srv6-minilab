@@ -157,8 +157,10 @@ via vtysh configures **zebra** SRv6 (FRR 10.7 syntax) `segment-routing` → `srv
 `locator sN-loc` → `prefix 2001:db8:100:N::/64`, and `static-sids` →
 `sid 2001:db8:100:N::1/128 locator sN-loc behavior uN`; **isisd** gets `router isis 1`
 (net `49.0000.0000.0000.000N.00`, level-2, wide metrics, `segment-routing srv6`,
-`locator sN-loc` — reference only — and `redistribute ipv6 connected level-2 metric 10`
-for the loopback, since FRR 10.7 removed router-level `passive-interface`);
+`locator sN-loc` — reference only) plus a passive loopback circuit —
+`interface Loopback0` → `ipv6 router isis 1` → `isis passive` — which advertises the
+loopback /128 into the LSP (FRR 10.7 removed router-level `passive-interface`; verified
+that no `redistribute ipv6 connected` is needed);
 `router bgp 65000` with iBGP to the other 7 loopbacks (`update-source Loopback0`,
 `address-family ipv6 unicast`, `neighbor … activate`). It also tries SONiC-native
 `config srv6 locator …` (see T3 caveat).
@@ -183,8 +185,13 @@ already-running daemons / already-installed tools are not fatal.
 > (2) stock frrouting/frr = FRR 8.4/Alpine, no IS-IS SRv6/apt-get → local FRR 10.7.1 image;
 > (3) edge bootstrap assumed apt-get + `set -e` → apk-based install, direct vtysh, ip-based
 > addressing, tolerant errors; (4) FRR 10.7 moved SRv6 locator/SID config into zebra;
-> (5) vtysh `interface sr0` submode pitfall; (6) isisd 10.7 dropped `passive-interface` →
-> `redistribute ipv6 connected level-2 metric 10`; (7) MTU 9100 vs 9500 → set 9100 on edge
+> (5) vtysh `interface sr0` submode pitfall; (6) isisd 10.7 dropped router-level
+> `passive-interface`, and a bare per-interface `isis passive` fails YANG validation
+> (mandatory `area-tag` in the per-interface `isis` container, which only exists once
+> the interface is bound to IS-IS) → either bind first (`ipv6 router isis 1` then
+> `isis passive` under the interface, as in `configs/*/frr.conf` and the bootstrap
+> scripts — verified to advertise the loopback /128 into the LSP with no
+> `redistribute ipv6 connected` needed); (7) MTU 9100 vs 9500 → set 9100 on edge
 > links; (8) sonic-vs FRR daemons not auto-running → start via `docker exec -d`; (9) SONiC
 > interfaces addressed via SONiC CLI; (10) sonic-vs SAI-VS has no SRv6 SAI programming →
 > End/uN decap on SONiC SIDs fails (T3 fallback).

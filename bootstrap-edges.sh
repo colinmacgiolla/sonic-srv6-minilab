@@ -21,8 +21,12 @@
 #     use iproute2); LAN prefix on a dummy interface (lanE)
 #   - FRR 10.7 SRv6: locator + static End(uN) SID in ZEBRA
 #     (segment-routing > srv6 > locators / static-sids); isisd references the
-#     locator only and uses `redistribute ipv6 connected level-2 metric 10`
-#     for the loopback (FRR 10.7 removed router-level `passive-interface`)
+#     locator only; the loopback is advertised via a passive per-interface
+#     circuit (`interface lo` → `ipv6 router isis 1` → `isis passive`;
+#     FRR 10.7 removed router-level `passive-interface`, and a bare
+#     `isis passive` fails YANG validation — mandatory area-tag — unless the
+#     interface is bound to IS-IS first; verified on FRR 10.7.1 that the
+#     passive circuit advertises the loopback /128 into the LSP)
 #   - iBGP AS 65000 (ipv6 unicast) full mesh over loopbacks; advertise LAN /64
 #
 # Error handling is deliberately tolerant (no `set -e`): daemon-start and
@@ -87,6 +91,12 @@ for E in edge1 edge2 edge3; do
   # SRv6 locator + static End(uN) SID go to ZEBRA (segment-routing > srv6);
   # isisd only references the locator. No `interface sr0` line: entering the
   # srv6 submode switches the vtysh submode and breaks the lines after it.
+  # NOTE: each top-level block is closed with `end` + `configure terminal` —
+  # otherwise the vtysh submode leaks (e.g. after `locator <name>` under
+  # `segment-routing srv6`, a following `interface X` line gets swallowed into
+  # the locator submode). The static SID uses the INLINE form
+  # `sid X/128 locator L behavior uN` (multi-line submode chain fails with
+  # "% Command incomplete: sid ...").
   CFG="configure terminal
 ipv6 forwarding
 segment-routing
@@ -95,9 +105,9 @@ segment-routing
    locator $E-loc
     prefix ${ELOC[$E]}/64
   static-sids
-   sid ${ESID[$E]}/128
-    locator $E-loc
-    behavior uN
+   sid ${ESID[$E]}/128 locator $E-loc behavior uN
+end
+configure terminal
 router isis 1
  net ${ENET[$E]}
  is-type level-2
@@ -105,8 +115,17 @@ router isis 1
  log-adjacency-changes
  segment-routing srv6
  locator $E-loc
- redistribute ipv6 connected level-2 metric 10
+end
+configure terminal
+interface lo
+ ipv6 router isis 1
+ isis passive
 "
+  # passive loopback circuit (advertises the loopback /128 into IS-IS;
+  # `isis passive` must come AFTER `ipv6 router isis 1` — YANG mandatory
+  # area-tag). NOTE: on the linux edge nodes the kernel loopback is `lo`
+  # (FRR interface name `lo`), NOT `Loopback0` as on the SONiC nodes — the
+  # passive circuit only forms on an interface that actually exists.
   set -- ${EIF[$E]}
   while [ $# -ge 2 ]; do
     IFACE=$1; ADDR=$2; shift 2
@@ -115,7 +134,9 @@ router isis 1
  isis circuit-type level-2
 "
   done
-  CFG+="router bgp 65000
+  CFG+="end
+configure terminal
+router bgp 65000
  bgp router-id ${ELO4[$E]}
  no bgp ebgp-requires-policy
  bgp bestpath as-path multipath-relax
